@@ -173,11 +173,17 @@ describe("registrations", () => {
     expect(await db.growth.count()).toBe(1);
   });
 
-  test("members with an active link cannot register again", async () => {
-    await createRegistration(payload(), db);
-    await expect(
-      createRegistration(payload({ applicationId: "app-2", name: "B" }), db),
-    ).rejects.toMatchObject({ status: 409 });
+  test("members with an active link can register additional nations", async () => {
+    const first = await createRegistration(payload(), db);
+    const second = await createRegistration(
+      payload({ applicationId: "app-2", name: "B" }),
+      db,
+    );
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(true);
+    expect(second.nation.id).not.toBe(first.nation.id);
+    const { links } = await memberLinks({ guildId, memberId }, db);
+    expect(links.map((l) => l.nation.name)).toEqual(["Avalon", "B"]);
   });
 
   test("validation rejects out-of-range values", async () => {
@@ -273,17 +279,24 @@ describe("legacy links and release", () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
-  test("release requires archived nations and allows a new registration", async () => {
+  test("release can target one application without requiring archiving or deleting the nation", async () => {
     const nation = await legacy();
     await linkNation(link(nation.id), db);
-    await expect(releaseMember({ guildId, memberId }, db)).rejects.toMatchObject(
-      { status: 409 },
+    const second = await createRegistration(payload(), db);
+    expect(second.created).toBe(true);
+    const { released } = await releaseMember(
+      { guildId, memberId, applicationId: "legacy-1" },
+      db,
     );
-    await db.nation.update({ where: { id: nation.id }, data: { isArchived: true } });
-    const { released } = await releaseMember({ guildId, memberId }, db);
     expect(released).toHaveLength(1);
-    const fresh = await createRegistration(payload(), db);
-    expect(fresh.created).toBe(true);
+    expect(released[0].registration.applicationId).toBe("legacy-1");
+    expect(released[0].registration.releasedAt).not.toBeNull();
+    const { links } = await memberLinks({ guildId, memberId }, db);
+    const byApp = Object.fromEntries(
+      links.map((l) => [l.registration.applicationId, l.registration.releasedAt]),
+    );
+    expect(byApp["legacy-1"]).not.toBeNull();
+    expect(byApp["app-1"]).toBeNull();
     expect(await db.nation.findUnique({ where: { id: nation.id } })).not.toBeNull();
   });
 

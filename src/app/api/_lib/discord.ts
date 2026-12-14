@@ -28,6 +28,9 @@ export const linkSchema = member.extend({
   threadId: snowflake.nullable().optional(),
   nationId: z.string().trim().min(1),
 });
+export const releaseSchema = member.extend({
+  applicationId: applicationId.optional(),
+});
 
 /** Throws unless the request carries the configured shared secret. */
 export function authorize(request: Request) {
@@ -95,22 +98,6 @@ function replay(link: Link, hash: string) {
   return present(link, false);
 }
 
-async function requireNoActiveLink(
-  tx: Transaction,
-  guildId: string,
-  memberId: string,
-) {
-  const active = await tx.discordRegistration.findFirst({
-    where: { guildId, memberId, releasedAt: null },
-    include: { nation: true },
-  });
-  if (active)
-    throw new RequestError(
-      `This member is already linked to ${active.nation.name}`,
-      409,
-    );
-}
-
 function isUniqueViolation(error: unknown) {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -145,7 +132,6 @@ export async function createRegistration(
         include: { nation: true },
       });
       if (existing) return replay(existing, hash);
-      await requireNoActiveLink(tx, data.guildId, data.memberId);
       const clash = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "Nation" WHERE lower("name") = lower(${data.name}) LIMIT 1`;
       if (clash.length)
@@ -215,7 +201,6 @@ export async function linkNation(input: unknown, db: PrismaClient = prisma) {
           `${nation.name} is already linked to a Discord member`,
           409,
         );
-      await requireNoActiveLink(tx, data.guildId, data.memberId);
       const link = await tx.discordRegistration.create({
         data: {
           applicationId: data.applicationId,
@@ -237,20 +222,19 @@ export async function linkNation(input: unknown, db: PrismaClient = prisma) {
   }
 }
 
-/** Lets a member register again once every linked nation is archived. */
+/** Releases a specific application link, or all active links for a member. */
 export async function releaseMember(input: unknown, db: PrismaClient = prisma) {
-  const { guildId, memberId } = member.parse(input);
+  const { guildId, memberId, applicationId: appId } = releaseSchema.parse(input);
   return db.$transaction(async (tx) => {
     const links = await tx.discordRegistration.findMany({
-      where: { guildId, memberId, releasedAt: null },
+      where: {
+        guildId,
+        memberId,
+        releasedAt: null,
+        ...(appId ? { applicationId: appId } : {}),
+      },
       include: { nation: true },
     });
-    const live = links.filter((link) => !link.nation.isArchived);
-    if (live.length)
-      throw new RequestError(
-        `Archive ${live.map((l) => l.nation.name).join(", ")} in the tracker before releasing this member`,
-        409,
-      );
     const releasedAt = new Date();
     await tx.discordRegistration.updateMany({
       where: { id: { in: links.map((l) => l.id) } },

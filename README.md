@@ -70,7 +70,7 @@ The endpoints return `503` until the token is set and `401` for a missing or wro
 | `GET` | `/members?guildId=&memberId=` | A member's linked nations |
 | `POST` | `/registrations` | Create the nation, initial growth record, and link in one transaction |
 | `POST` | `/links` | Link an existing nation to a member without changing its history |
-| `POST` | `/releases` | Release a member whose linked nations are all archived |
+| `POST` | `/releases` | Release a specific registration link (or all active links for a member) |
 
 Registrations are idempotent per `applicationId`: an identical retry returns the original nation with `created: false`; different details return `409`. An existing nation name (case-insensitive) also returns `409` and must be resolved by staff with an explicit link.
 
